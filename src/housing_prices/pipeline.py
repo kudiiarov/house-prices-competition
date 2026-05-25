@@ -17,26 +17,7 @@ from sklearn.preprocessing import OneHotEncoder
 
 TARGET = "SalePrice"
 ID_COLUMN = "Id"
-CATEGORICAL_FEATURES = [
-    "MSZoning",
-    "Alley",
-    "LandContour",
-    "LotConfig",
-    "Neighborhood",
-    "Condition1",
-    "BldgType",
-    "HouseStyle",
-    "RoofStyle",
-    "Exterior1st",
-    "Exterior2nd",
-    "MasVnrType",
-    "Foundation",
-    "Heating",
-    "Electrical",
-    "GarageType",
-    "SaleType",
-    "SaleCondition",
-]
+CATEGORICAL_FEATURES = ["Neighborhood"]
 DROP_NUMERIC_COLUMNS = [ID_COLUMN, "LotFrontage"]
 RANDOM_STATE = 42
 LOGGER = logging.getLogger("housing_prices")
@@ -75,11 +56,10 @@ def split_features_target(data: pd.DataFrame) -> tuple[pd.DataFrame, pd.Series]:
 
 
 def prepare_training_data(data: pd.DataFrame) -> tuple[pd.DataFrame, pd.Series]:
-    """Prepare training data for numeric plus selected nominal categories.
+    """Prepare training data for numeric columns plus Neighborhood.
 
-    This keeps the notebook's numeric cleaning, then adds only the explicit
-    nominal categorical columns chosen for one-hot encoding. We do not encode
-    every object column blindly.
+    This matches the notebook's second model: numeric cleaning plus one-hot
+    encoding for the single location feature ``Neighborhood``.
     """
     missing_features = [feature for feature in CATEGORICAL_FEATURES if feature not in data.columns]
     if missing_features:
@@ -100,7 +80,7 @@ def prepare_training_data(data: pd.DataFrame) -> tuple[pd.DataFrame, pd.Series]:
 
 
 def prepare_prediction_data(data: pd.DataFrame) -> pd.DataFrame:
-    """Prepare unlabeled rows for prediction using the selected feature set."""
+    """Prepare unlabeled rows for prediction using numeric plus Neighborhood."""
     missing_features = [feature for feature in CATEGORICAL_FEATURES if feature not in data.columns]
     if missing_features:
         raise ValueError(f"Missing expected categorical columns: {missing_features}")
@@ -118,10 +98,9 @@ def prepare_prediction_data(data: pd.DataFrame) -> pd.DataFrame:
 
 
 def build_pipeline(features: pd.DataFrame) -> Pipeline:
-    """Create preprocessing and model steps from the selected features.
+    """Create preprocessing and model steps from numeric plus Neighborhood.
 
-    This intentionally encodes only ``CATEGORICAL_FEATURES``. Other object
-    columns are ignored unless we deliberately add them to that list.
+    Other object columns are ignored in this experiment.
     """
     numeric_features = features.select_dtypes(include="number").columns.tolist()
     categorical_features = CATEGORICAL_FEATURES

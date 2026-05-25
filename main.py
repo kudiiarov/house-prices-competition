@@ -28,7 +28,7 @@ DEFAULT_HISTORY_PATH = PROJECT_ROOT / "reports" / "metrics_history.csv"
 LOGGER_NAME = "housing_prices"
 LOGGER = logging.getLogger(LOGGER_NAME)
 MODEL_NAME = "LinearRegression"
-FEATURE_SET = "numeric + selected nominal categories"
+FEATURE_SET = "numeric + Neighborhood"
 
 
 def configure_logging(verbose: bool = False) -> None:
