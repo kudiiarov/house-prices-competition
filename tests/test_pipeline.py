@@ -57,20 +57,19 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual({"mae", "rmse", "r2"}, set(result.metrics))
         self.assertEqual(2, len(result.predictions))
 
-    def test_pipeline_uses_selected_categorical_features_only(self) -> None:
+    def test_pipeline_uses_numeric_features_only(self) -> None:
         data = self.make_training_data()
         X, _ = prepare_training_data(data)
         model = build_pipeline(X)
 
         preprocessor = model.named_steps["preprocessor"]
-        categorical_features = preprocessor.transformers[1][2]
+        numeric_features = preprocessor.transformers[0][2]
 
         self.assertIsInstance(model.named_steps["model"], LinearRegression)
-        self.assertEqual(CATEGORICAL_FEATURES, categorical_features)
-        self.assertIn("Neighborhood", categorical_features)
-        self.assertIn("HouseStyle", categorical_features)
-        self.assertNotIn("KitchenQual", categorical_features)
-        self.assertNotIn("LotFrontage", preprocessor.transformers[0][2])
+        self.assertEqual([], CATEGORICAL_FEATURES)
+        self.assertEqual(1, len(preprocessor.transformers))
+        self.assertNotIn("Neighborhood", numeric_features)
+        self.assertNotIn("LotFrontage", numeric_features)
 
     def test_prepare_training_data_uses_notebook_cleaning(self) -> None:
         data = pd.DataFrame(
@@ -137,7 +136,7 @@ class PipelineTests(unittest.TestCase):
 
         self.assertEqual(1, len(history))
         self.assertEqual("LinearRegression", history.loc[0, "model"])
-        self.assertEqual("numeric + selected nominal categories", history.loc[0, "features"])
+        self.assertEqual("numeric only", history.loc[0, "features"])
         self.assertEqual(0.9, history.loc[0, "r2"])
 
 

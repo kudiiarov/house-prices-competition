@@ -17,26 +17,7 @@ from sklearn.preprocessing import OneHotEncoder
 
 TARGET = "SalePrice"
 ID_COLUMN = "Id"
-CATEGORICAL_FEATURES = [
-    "MSZoning",
-    "Alley",
-    "LandContour",
-    "LotConfig",
-    "Neighborhood",
-    "Condition1",
-    "BldgType",
-    "HouseStyle",
-    "RoofStyle",
-    "Exterior1st",
-    "Exterior2nd",
-    "MasVnrType",
-    "Foundation",
-    "Heating",
-    "Electrical",
-    "GarageType",
-    "SaleType",
-    "SaleCondition",
-]
+CATEGORICAL_FEATURES: list[str] = []
 DROP_NUMERIC_COLUMNS = [ID_COLUMN, "LotFrontage"]
 RANDOM_STATE = 42
 LOGGER = logging.getLogger("housing_prices")
@@ -75,11 +56,11 @@ def split_features_target(data: pd.DataFrame) -> tuple[pd.DataFrame, pd.Series]:
 
 
 def prepare_training_data(data: pd.DataFrame) -> tuple[pd.DataFrame, pd.Series]:
-    """Prepare training data for numeric plus selected nominal categories.
+    """Prepare training data for the numeric-only baseline.
 
-    This keeps the notebook's numeric cleaning, then adds only the explicit
-    nominal categorical columns chosen for one-hot encoding. We do not encode
-    every object column blindly.
+    This matches the notebook's first model: numeric columns only after dropping
+    ``Id`` and ``LotFrontage``, dropping missing ``MasVnrArea`` rows, and filling
+    missing ``GarageYrBlt`` with ``0``.
     """
     missing_features = [feature for feature in CATEGORICAL_FEATURES if feature not in data.columns]
     if missing_features:
@@ -94,16 +75,12 @@ def prepare_training_data(data: pd.DataFrame) -> tuple[pd.DataFrame, pd.Series]:
     X_numeric["GarageYrBlt"] = X_numeric["GarageYrBlt"].fillna(0)
 
     X = X_numeric.copy()
-    X[CATEGORICAL_FEATURES] = cleaned[CATEGORICAL_FEATURES]
     LOGGER.debug("Prepared feature matrix shape: %s", X.shape)
     return X, y
 
 
 def prepare_prediction_data(data: pd.DataFrame) -> pd.DataFrame:
-    """Prepare unlabeled rows for prediction using the selected feature set."""
-    missing_features = [feature for feature in CATEGORICAL_FEATURES if feature not in data.columns]
-    if missing_features:
-        raise ValueError(f"Missing expected categorical columns: {missing_features}")
+    """Prepare unlabeled rows for prediction using numeric-only features."""
 
     X_numeric = data.select_dtypes(include="number").drop(
         columns=DROP_NUMERIC_COLUMNS,
@@ -112,16 +89,13 @@ def prepare_prediction_data(data: pd.DataFrame) -> pd.DataFrame:
     if "GarageYrBlt" in X_numeric.columns:
         X_numeric["GarageYrBlt"] = X_numeric["GarageYrBlt"].fillna(0)
 
-    X = X_numeric.copy()
-    X[CATEGORICAL_FEATURES] = data[CATEGORICAL_FEATURES]
-    return X
+    return X_numeric.copy()
 
 
 def build_pipeline(features: pd.DataFrame) -> Pipeline:
-    """Create preprocessing and model steps from the selected features.
+    """Create preprocessing and model steps from numeric-only features.
 
-    This intentionally encodes only ``CATEGORICAL_FEATURES``. Other object
-    columns are ignored unless we deliberately add them to that list.
+    Object columns are ignored in this baseline experiment.
     """
     numeric_features = features.select_dtypes(include="number").columns.tolist()
     categorical_features = CATEGORICAL_FEATURES
@@ -143,13 +117,11 @@ def build_pipeline(features: pd.DataFrame) -> Pipeline:
         ]
     )
 
-    preprocessor = ColumnTransformer(
-        transformers=[
-            ("numeric", numeric_pipeline, numeric_features),
-            ("categorical", categorical_pipeline, categorical_features),
-        ],
-        remainder="drop",
-    )
+    transformers = [("numeric", numeric_pipeline, numeric_features)]
+    if categorical_features:
+        transformers.append(("categorical", categorical_pipeline, categorical_features))
+
+    preprocessor = ColumnTransformer(transformers=transformers, remainder="drop")
 
     return Pipeline(
         steps=[
