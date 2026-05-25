@@ -88,6 +88,27 @@ STAGE_4_ENGINEERED_FEATURES = [
     "MoSold_sin", "MoSold_cos",
 ]
 
+# Features dropped due to multicollinearity (|r| > 0.9 with another feature
+# or wrong-sign coefficient caused by collinearity)
+COLLINEAR_DROP_FEATURES = [
+    "HasGarage",             # -1.000 with GarageType_None
+    "YearBuilt",             # -0.999 with HouseAge
+    "YearRemodAdd",          # -0.998 with RemodAge
+    "TotalSF_above",         # +0.996 with GrLivArea
+    "HasPool",               # +0.990 with PoolArea
+    "OverallQual",           # +0.988 with OverallQual_sq; sq term stronger
+    "GrLivArea",             # +0.966 with Log_GrLivArea
+    "TotalSF",               # +0.954 with Log_TotalSF
+    "GarageCond_ord",        # +0.959 with GarageQual_ord
+    "HasFireplace",          # +0.955 with FireplaceQu_ord
+    "PoolQC_ord",            # +0.937 with PoolArea
+    "Qual_x_TotalSF",        # +0.945 with Qual_x_Area
+    "Has2ndFloor",           # +0.911 with 2ndFlrSF
+    "SaleCondition_Partial", # +0.987 with SaleType_New
+    "AvgQual",               # +0.949 with OverallQual_sq
+    "Qual_x_Age",            # wrong sign (-0.048), collinear with HouseAge
+]
+
 # Module-level state set during training and restored on load
 _FEATURE_COLUMNS: list[str] | None = None
 _NEIGHBORHOOD_STATS: pd.DataFrame | None = None
@@ -348,7 +369,7 @@ def _assemble_features(data: pd.DataFrame) -> pd.DataFrame:
         + ohe_cols
         + te_cols
     )
-    available = [c for c in stage4_features if c in data.columns]
+    available = [c for c in stage4_features if c in data.columns and c not in COLLINEAR_DROP_FEATURES]
     missing = [c for c in stage4_features if c not in data.columns]
     if missing:
         LOGGER.debug("Missing expected features (will be zero-filled): %s", missing)

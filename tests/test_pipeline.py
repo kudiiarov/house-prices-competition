@@ -407,11 +407,11 @@ class PipelineTests(unittest.TestCase):
 
         self.assertEqual(1, len(history))
         self.assertEqual(
-            "Ridge(alpha=10.0) with StandardScaler, log-target, stage-4 features",
+            "Ridge(alpha=10.0) with StandardScaler, log-target, stage-4.1 pruned",
             history.loc[0, "model"],
         )
         self.assertEqual(
-            "v2-stage-4 (stage-3 + GarageCars/SaleType/logs/polynomials/interactions)",
+            "v4.1 (stage-4 with 16 collinear features pruned)",
             history.loc[0, "features"],
         )
         self.assertEqual(0.15, history.loc[0, "cv_rmse_log"])
