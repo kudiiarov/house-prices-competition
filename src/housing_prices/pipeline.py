@@ -17,7 +17,7 @@ from sklearn.preprocessing import OneHotEncoder
 
 TARGET = "SalePrice"
 ID_COLUMN = "Id"
-CATEGORICAL_FEATURES = ["Neighborhood"]
+CATEGORICAL_FEATURES = ["Neighborhood", "SaleCondition", "SaleType"]
 DROP_NUMERIC_COLUMNS = [ID_COLUMN, "LotFrontage"]
 SOURCE_COLUMNS_REPLACED_BY_ENGINEERED_FEATURES = [
     "TotalBsmtSF",

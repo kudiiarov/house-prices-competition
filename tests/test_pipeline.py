@@ -81,10 +81,14 @@ class PipelineTests(unittest.TestCase):
         categorical_features = preprocessor.transformers[1][2]
 
         self.assertIsInstance(model.named_steps["model"], LinearRegression)
-        self.assertEqual(["Neighborhood"], CATEGORICAL_FEATURES)
+        expected_categorical_features = ["Neighborhood", "SaleCondition", "SaleType"]
+
+        self.assertEqual(expected_categorical_features, CATEGORICAL_FEATURES)
         self.assertEqual(2, len(preprocessor.transformers))
-        self.assertEqual(["Neighborhood"], categorical_features)
+        self.assertEqual(expected_categorical_features, categorical_features)
         self.assertNotIn("Neighborhood", numeric_features)
+        self.assertNotIn("SaleCondition", numeric_features)
+        self.assertNotIn("SaleType", numeric_features)
         self.assertNotIn("LotFrontage", numeric_features)
 
     def test_prepare_training_data_adds_group_1_engineered_features(self) -> None:
@@ -99,6 +103,8 @@ class PipelineTests(unittest.TestCase):
         self.assertIn("TotalPorchSF", X.columns)
         self.assertIn("QualityTotalSF", X.columns)
         self.assertIn("Neighborhood", X.columns)
+        self.assertIn("SaleCondition", X.columns)
+        self.assertIn("SaleType", X.columns)
         self.assertEqual(1700, X.loc[0, "TotalSF"])
         self.assertEqual(1.0, X.loc[0, "TotalBath"])
         self.assertEqual(30, X.loc[0, "HouseAge"])
@@ -209,7 +215,7 @@ class PipelineTests(unittest.TestCase):
 
         self.assertEqual(1, len(history))
         self.assertEqual("LinearRegression", history.loc[0, "model"])
-        self.assertEqual("group 2 pruned + Neighborhood", history.loc[0, "features"])
+        self.assertEqual("group 2 pruned + Neighborhood + sale context", history.loc[0, "features"])
         self.assertEqual(0.9, history.loc[0, "r2"])
 
 
