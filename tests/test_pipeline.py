@@ -24,6 +24,20 @@ class PipelineTests(unittest.TestCase):
                 "LotFrontage": [65, 70, 80, 75, 90, 100],
                 "LotArea": [5000, 6200, 7100, 8300, 9100, 12000],
                 "OverallQual": [5, 6, 6, 7, 8, 9],
+                "YearBuilt": [1990, 1995, 2000, 2005, 2010, 2015],
+                "YearRemodAdd": [1995, 1995, 2001, 2008, 2010, 2018],
+                "YrSold": [2020, 2020, 2020, 2020, 2020, 2020],
+                "TotalBsmtSF": [800, 900, 1000, 1100, 1200, 1300],
+                "1stFlrSF": [900, 950, 1000, 1100, 1200, 1300],
+                "2ndFlrSF": [0, 500, 0, 600, 0, 700],
+                "FullBath": [1, 1, 2, 2, 2, 3],
+                "HalfBath": [0, 1, 0, 1, 1, 0],
+                "BsmtFullBath": [0, 1, 0, 1, 1, 1],
+                "BsmtHalfBath": [0, 0, 1, 0, 0, 1],
+                "OpenPorchSF": [10, 20, 30, 40, 50, 60],
+                "EnclosedPorch": [0, 5, 0, 10, 0, 15],
+                "3SsnPorch": [0, 0, 5, 0, 10, 0],
+                "ScreenPorch": [0, 10, 0, 20, 0, 30],
                 "GarageYrBlt": [2000, None, 2005, 2008, 2010, 2015],
                 "MasVnrArea": [0, 10, 20, 30, 40, 50],
                 "MSZoning": ["RL", "RL", "RM", "RM", "RL", "FV"],
@@ -71,12 +85,42 @@ class PipelineTests(unittest.TestCase):
         self.assertNotIn("Neighborhood", numeric_features)
         self.assertNotIn("LotFrontage", numeric_features)
 
+    def test_prepare_training_data_adds_group_1_engineered_features(self) -> None:
+        data = self.make_training_data()
+
+        X, _ = prepare_training_data(data)
+
+        self.assertIn("TotalSF", X.columns)
+        self.assertIn("TotalBath", X.columns)
+        self.assertIn("HouseAge", X.columns)
+        self.assertIn("RemodAge", X.columns)
+        self.assertIn("TotalPorchSF", X.columns)
+        self.assertEqual(1700, X.loc[0, "TotalSF"])
+        self.assertEqual(1.0, X.loc[0, "TotalBath"])
+        self.assertEqual(30, X.loc[0, "HouseAge"])
+        self.assertEqual(25, X.loc[0, "RemodAge"])
+        self.assertEqual(10, X.loc[0, "TotalPorchSF"])
+
     def test_prepare_training_data_uses_notebook_cleaning(self) -> None:
         data = pd.DataFrame(
             {
                 "Id": [1, 2],
                 "LotFrontage": [65, None],
                 "LotArea": [5000, 6200],
+                "YearBuilt": [1990, 2000],
+                "YearRemodAdd": [1995, 2005],
+                "YrSold": [2020, 2020],
+                "TotalBsmtSF": [800, 900],
+                "1stFlrSF": [900, 950],
+                "2ndFlrSF": [0, 500],
+                "FullBath": [1, 2],
+                "HalfBath": [0, 1],
+                "BsmtFullBath": [0, 1],
+                "BsmtHalfBath": [0, 0],
+                "OpenPorchSF": [10, 20],
+                "EnclosedPorch": [0, 5],
+                "3SsnPorch": [0, 0],
+                "ScreenPorch": [0, 10],
                 "GarageYrBlt": [None, 2002],
                 "MasVnrArea": [0, None],
                 "MSZoning": ["RL", "RM"],
@@ -136,7 +180,7 @@ class PipelineTests(unittest.TestCase):
 
         self.assertEqual(1, len(history))
         self.assertEqual("LinearRegression", history.loc[0, "model"])
-        self.assertEqual("numeric only", history.loc[0, "features"])
+        self.assertEqual("numeric + engineered group 1", history.loc[0, "features"])
         self.assertEqual(0.9, history.loc[0, "r2"])
 
 

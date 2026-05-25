@@ -19,6 +19,13 @@ TARGET = "SalePrice"
 ID_COLUMN = "Id"
 CATEGORICAL_FEATURES: list[str] = []
 DROP_NUMERIC_COLUMNS = [ID_COLUMN, "LotFrontage"]
+ENGINEERED_FEATURES = [
+    "TotalSF",
+    "TotalBath",
+    "HouseAge",
+    "RemodAge",
+    "TotalPorchSF",
+]
 RANDOM_STATE = 42
 LOGGER = logging.getLogger("housing_prices")
 
@@ -73,10 +80,32 @@ def prepare_training_data(data: pd.DataFrame) -> tuple[pd.DataFrame, pd.Series]:
         errors="ignore",
     )
     X_numeric["GarageYrBlt"] = X_numeric["GarageYrBlt"].fillna(0)
+    X_numeric = add_engineered_features(X_numeric)
 
     X = X_numeric.copy()
     LOGGER.debug("Prepared feature matrix shape: %s", X.shape)
     return X, y
+
+
+def add_engineered_features(features: pd.DataFrame) -> pd.DataFrame:
+    """Add numeric feature-engineering group 1."""
+    features = features.copy()
+    features["TotalSF"] = features["TotalBsmtSF"] + features["1stFlrSF"] + features["2ndFlrSF"]
+    features["TotalBath"] = (
+        features["FullBath"]
+        + 0.5 * features["HalfBath"]
+        + features["BsmtFullBath"]
+        + 0.5 * features["BsmtHalfBath"]
+    )
+    features["HouseAge"] = features["YrSold"] - features["YearBuilt"]
+    features["RemodAge"] = features["YrSold"] - features["YearRemodAdd"]
+    features["TotalPorchSF"] = (
+        features["OpenPorchSF"]
+        + features["EnclosedPorch"]
+        + features["3SsnPorch"]
+        + features["ScreenPorch"]
+    )
+    return features
 
 
 def prepare_prediction_data(data: pd.DataFrame) -> pd.DataFrame:
@@ -89,7 +118,7 @@ def prepare_prediction_data(data: pd.DataFrame) -> pd.DataFrame:
     if "GarageYrBlt" in X_numeric.columns:
         X_numeric["GarageYrBlt"] = X_numeric["GarageYrBlt"].fillna(0)
 
-    return X_numeric.copy()
+    return add_engineered_features(X_numeric)
 
 
 def build_pipeline(features: pd.DataFrame) -> Pipeline:
