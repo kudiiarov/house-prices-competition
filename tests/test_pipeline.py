@@ -6,7 +6,7 @@ import unittest
 import pandas as pd
 
 import main
-from sklearn.linear_model import LinearRegression
+from sklearn.linear_model import Ridge
 
 from src.housing_prices.pipeline import (
     CATEGORICAL_FEATURES,
@@ -80,7 +80,8 @@ class PipelineTests(unittest.TestCase):
         numeric_features = preprocessor.transformers[0][2]
         categorical_features = preprocessor.transformers[1][2]
 
-        self.assertIsInstance(model.named_steps["model"], LinearRegression)
+        self.assertIsInstance(model.named_steps["model"], Ridge)
+        self.assertEqual(10.0, model.named_steps["model"].alpha)
         self.assertEqual(["Neighborhood"], CATEGORICAL_FEATURES)
         self.assertEqual(2, len(preprocessor.transformers))
         self.assertEqual(["Neighborhood"], categorical_features)
@@ -208,8 +209,8 @@ class PipelineTests(unittest.TestCase):
             history = pd.read_csv(history_path)
 
         self.assertEqual(1, len(history))
-        self.assertEqual("LinearRegression", history.loc[0, "model"])
-        self.assertEqual("group 2 pruned + Neighborhood", history.loc[0, "features"])
+        self.assertEqual("Ridge(alpha=10.0)", history.loc[0, "model"])
+        self.assertEqual("group 2 pruned + Neighborhood + Ridge", history.loc[0, "features"])
         self.assertEqual(0.9, history.loc[0, "r2"])
 
 
