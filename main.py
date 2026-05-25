@@ -27,8 +27,8 @@ DEFAULT_SUBMISSION_PATH = PROJECT_ROOT / "reports" / "submission.csv"
 DEFAULT_HISTORY_PATH = PROJECT_ROOT / "reports" / "metrics_history.csv"
 LOGGER_NAME = "housing_prices"
 LOGGER = logging.getLogger(LOGGER_NAME)
-MODEL_NAME = "Ridge(alpha=10.0) with StandardScaler, log-target, stage-2 features"
-FEATURE_SET = "v2-stage-2 (numeric + ordinal + binary + OHE + target encoding)"
+MODEL_NAME = "Ridge(alpha=10.0) with StandardScaler, log-target, stage-3 features"
+FEATURE_SET = "v2-stage-3 (stage-2 + engineered aggregates/age/binary/quality)"
 
 
 def configure_logging(verbose: bool = False) -> None:

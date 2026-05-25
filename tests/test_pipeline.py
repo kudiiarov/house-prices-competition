@@ -11,8 +11,10 @@ from sklearn.preprocessing import StandardScaler
 import main
 from src.housing_prices.pipeline import (
     BASE_NUMERIC,
+    ENGINEERED_FEATURES,
     OHE_FEATURES,
     ORDINAL_MAP,
+    add_engineered_features,
     build_pipeline,
     encode_binary,
     encode_one_hot,
@@ -29,7 +31,7 @@ from src.housing_prices.pipeline import (
 
 class PipelineTests(unittest.TestCase):
     def make_training_data(self) -> pd.DataFrame:
-        """Minimal synthetic data covering all stage-2 columns."""
+        """Minimal synthetic data covering all stage-3 columns."""
         return pd.DataFrame(
             {
                 # Identifiers & target
@@ -60,6 +62,15 @@ class PipelineTests(unittest.TestCase):
                 "MasVnrArea": [0, 10, None, 30, 40, 50],
                 "WoodDeckSF": [0, 50, 100, 150, 200, 250],
                 "OpenPorchSF": [10, 20, 30, 40, 50, 60],
+                # Additional raw columns for engineered features
+                "EnclosedPorch": [0, 5, 0, 10, 0, 15],
+                "3SsnPorch": [0, 0, 5, 0, 10, 0],
+                "ScreenPorch": [0, 10, 0, 20, 0, 30],
+                "PoolArea": [0, 100, 0, 200, 0, 300],
+                "GarageYrBlt": [2000, None, 2005, 2008, 2010, 2015],
+                "BsmtFinSF1": [600, 700, 800, 900, 1000, 1100],
+                "BsmtFinSF2": [100, 100, 100, 100, 100, 100],
+                "LowQualFinSF": [0, 50, 0, 100, 0, 150],
                 # Categorical NA fill columns
                 "PoolQC": [None, "Ex", None, "Gd", None, None],
                 "MiscFeature": [None, "Shed", None, "Gar2", None, None],
@@ -77,7 +88,7 @@ class PipelineTests(unittest.TestCase):
                 "BsmtFinType2": ["Unf", "Rec", "LwQ", "BLQ", "ALQ", "GLQ"],
                 "MasVnrType": ["None", "BrkFace", "None", "Stone", "BrkFace", "None"],
                 "Electrical": ["SBrkr", "FuseA", "SBrkr", "FuseF", "SBrkr", "SBrkr"],
-                # Ordinal source columns (some overlap with above)
+                # Ordinal source columns
                 "ExterQual": ["TA", "Gd", "Ex", "Fa", "TA", "Gd"],
                 "ExterCond": ["TA", "Gd", "Ex", "Fa", "TA", "Gd"],
                 "HeatingQC": ["TA", "Gd", "Ex", "Fa", "TA", "Gd"],
@@ -123,9 +134,6 @@ class PipelineTests(unittest.TestCase):
         data = self.make_training_data()
         X, _ = prepare_training_data(data)
 
-        # Neighborhood A: [65, 70] — no NaNs
-        # Neighborhood B: [None, 75] — imputed with 75
-        # Neighborhood C: [90, 100] — no NaNs
         self.assertEqual(65.0, X.loc[0, "LotFrontage"])
         self.assertEqual(70.0, X.loc[1, "LotFrontage"])
         self.assertEqual(75.0, X.loc[2, "LotFrontage"])
@@ -210,20 +218,95 @@ class PipelineTests(unittest.TestCase):
         y = pd.Series([100000, 120000, 200000, 220000, 300000])
         result = encode_target(data, y=y)
         self.assertIn("Neighborhood_te", result.columns)
-        # A: mean=110k, count=2 -> (110k*2 + 188k*10) / 12 = 175k
-        # B: mean=210k, count=2 -> (210k*2 + 188k*10) / 12 = 191.67k
-        # C: mean=300k, count=1 -> (300k*1 + 188k*10) / 11 = 198.18k approx
         self.assertEqual(175000.0, result.loc[0, "Neighborhood_te"])
         self.assertAlmostEqual(191666.67, result.loc[2, "Neighborhood_te"], places=-1)
+
+    def test_add_engineered_features_creates_expected_columns(self) -> None:
+        data = self.make_training_data()
+        data = encode_ordinal(data)
+        result = add_engineered_features(data)
+
+        for col in ENGINEERED_FEATURES:
+            self.assertIn(col, result.columns, f"Missing engineered feature: {col}")
+
+    def test_add_engineered_features_computes_totals_correctly(self) -> None:
+        data = self.make_training_data()
+        data = encode_ordinal(data)
+        result = add_engineered_features(data)
+
+        # Row 0: TotalBsmtSF=800, 1stFlrSF=900, 2ndFlrSF=0 -> TotalSF=1700
+        self.assertEqual(1700, result.loc[0, "TotalSF"])
+        self.assertEqual(900, result.loc[0, "TotalSF_above"])
+        # TotalBath = 1 + 0 + 0 + 0 = 1
+        self.assertEqual(1.0, result.loc[0, "TotalBath"])
+        # BathPerBed = 1 / (2+1) = 0.333...
+        self.assertAlmostEqual(1 / 3, result.loc[0, "BathPerBed"], places=5)
+        # OutdoorSF = 0 + 10 + 0 + 0 + 0 = 10
+        self.assertEqual(10, result.loc[0, "OutdoorSF"])
+
+    def test_add_engineered_features_computes_age_correctly(self) -> None:
+        data = self.make_training_data()
+        data = encode_ordinal(data)
+        result = add_engineered_features(data)
+
+        # Row 0: YrSold=2020, YearBuilt=1990 -> HouseAge=30
+        self.assertEqual(30, result.loc[0, "HouseAge"])
+        # RemodAge = 2020 - 1995 = 25
+        self.assertEqual(25, result.loc[0, "RemodAge"])
+        # IsNew = 0, IsRemod = 1
+        self.assertEqual(0, result.loc[0, "IsNew"])
+        self.assertEqual(1, result.loc[0, "IsRemod"])
+        # GarageAge = 2020 - 2000 = 20
+        self.assertEqual(20, result.loc[0, "GarageAge"])
+        # Row 1: GarageYrBlt is None -> GarageAge = HouseAge = 25
+        self.assertEqual(25, result.loc[1, "GarageAge"])
+
+    def test_add_engineered_features_computes_binary_indicators(self) -> None:
+        data = self.make_training_data()
+        data = encode_ordinal(data)
+        result = add_engineered_features(data)
+
+        self.assertEqual(1, result.loc[0, "HasGarage"])
+        self.assertEqual(1, result.loc[0, "HasBasement"])
+        self.assertEqual(0, result.loc[0, "Has2ndFloor"])
+        self.assertEqual(0, result.loc[0, "HasDeck"])
+        self.assertEqual(1, result.loc[0, "HasPorch"])
+        self.assertEqual(0, result.loc[0, "HasPool"])
+        self.assertEqual(0, result.loc[0, "HasEnclosedPorch"])
+        self.assertEqual(0, result.loc[0, "Has3SsnPorch"])
+        self.assertEqual(0, result.loc[0, "HasScreenPorch"])
+        self.assertEqual(1, result.loc[1, "HasDeck"])
+        self.assertEqual(1, result.loc[1, "HasPool"])
+        self.assertEqual(1, result.loc[1, "HasScreenPorch"])
+
+    def test_add_engineered_features_computes_quality_composites(self) -> None:
+        data = self.make_training_data()
+        data = encode_ordinal(data)
+        result = add_engineered_features(data)
+
+        # Row 0: OverallQual=5, OverallCond=5 -> QualScore=25
+        self.assertEqual(25, result.loc[0, "QualScore"])
+        # ExterQual_ord=3, ExterCond_ord=3 -> ExterScore=9
+        self.assertEqual(9, result.loc[0, "ExterScore"])
+        # AvgQual = (5 + 3 + 3) / 3 = 11/3
+        self.assertAlmostEqual(11 / 3, result.loc[0, "AvgQual"], places=5)
+        # Qual_x_TotalSF = 5 * 1700 / 1000 = 8.5
+        self.assertAlmostEqual(8.5, result.loc[0, "Qual_x_TotalSF"], places=5)
+        # Qual_x_Area = 5 * 1200 / 1000 = 6.0
+        self.assertAlmostEqual(6.0, result.loc[0, "Qual_x_Area"], places=5)
+        # Age_x_Qual = 30 * 5 = 150
+        self.assertEqual(150, result.loc[0, "Age_x_Qual"])
+        # BsmtFinRatio = (600+100)/(800+1) = 700/801
+        self.assertAlmostEqual(700 / 801, result.loc[0, "BsmtFinRatio"], places=5)
+        # LowQualRatio = 0/(1700+1) = 0
+        self.assertEqual(0.0, result.loc[0, "LowQualRatio"])
 
     def test_prepare_prediction_data_aligns_to_training_columns(self) -> None:
         train_data = self.make_training_data()
         X_train, _ = prepare_training_data(train_data)
         train_cols = list(X_train.columns)
 
-        # Drop some OHE categories that exist in training but not in test
         test_data = self.make_training_data().iloc[:3].drop(columns=["SalePrice"])
-        # Remove one category from MSZoning that only appears later
         test_data.loc[test_data.index, "MSZoning"] = ["RL", "RL", "RL"]
 
         X_test = prepare_prediction_data(test_data)
@@ -249,17 +332,17 @@ class PipelineTests(unittest.TestCase):
                 model_path=Path("models/house_price_model.joblib"),
                 submission_path=None,
                 training_rows=1452,
-                feature_count=92,
+                feature_count=120,
             )
             history = pd.read_csv(history_path)
 
         self.assertEqual(1, len(history))
         self.assertEqual(
-            "Ridge(alpha=10.0) with StandardScaler, log-target, stage-2 features",
+            "Ridge(alpha=10.0) with StandardScaler, log-target, stage-3 features",
             history.loc[0, "model"],
         )
         self.assertEqual(
-            "v2-stage-2 (numeric + ordinal + binary + OHE + target encoding)",
+            "v2-stage-3 (stage-2 + engineered aggregates/age/binary/quality)",
             history.loc[0, "features"],
         )
         self.assertEqual(0.15, history.loc[0, "cv_rmse_log"])

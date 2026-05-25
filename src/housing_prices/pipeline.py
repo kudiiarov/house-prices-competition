@@ -68,6 +68,16 @@ CAT_FILL_NONE = [
     "MasVnrType",
 ]
 
+# Stage 3: engineered features
+ENGINEERED_FEATURES = [
+    "TotalSF", "TotalSF_above", "TotalBath", "BathPerBed", "OutdoorSF",
+    "HouseAge", "RemodAge", "IsNew", "IsRemod", "GarageAge",
+    "HasGarage", "HasBasement", "Has2ndFloor", "HasDeck", "HasPorch",
+    "HasPool", "HasEnclosedPorch", "Has3SsnPorch", "HasScreenPorch",
+    "QualScore", "ExterScore", "AvgQual", "Qual_x_TotalSF", "Qual_x_Area",
+    "Age_x_Qual", "BsmtFinRatio", "LowQualRatio",
+]
+
 # Module-level state set during training and restored on load
 _FEATURE_COLUMNS: list[str] | None = None
 _NEIGHBORHOOD_STATS: pd.DataFrame | None = None
@@ -165,6 +175,84 @@ def encode_one_hot(data: pd.DataFrame) -> pd.DataFrame:
     return data
 
 
+def add_engineered_features(data: pd.DataFrame) -> pd.DataFrame:
+    """Add stage-3 engineered aggregate, age, binary, and quality composite features."""
+    data = data.copy()
+
+    # 3.1 Aggregates
+    data["TotalSF"] = data["TotalBsmtSF"] + data["1stFlrSF"] + data["2ndFlrSF"]
+    data["TotalSF_above"] = data["1stFlrSF"] + data["2ndFlrSF"]
+    data["TotalBath"] = (
+        data["FullBath"]
+        + 0.5 * data["HalfBath"]
+        + data["BsmtFullBath"]
+        + 0.5 * data["BsmtHalfBath"]
+    )
+    data["BathPerBed"] = data["TotalBath"] / (data["BedroomAbvGr"] + 1)
+
+    porch_cols = ["WoodDeckSF", "OpenPorchSF", "EnclosedPorch", "3SsnPorch", "ScreenPorch"]
+    data["OutdoorSF"] = sum(data[col] for col in porch_cols if col in data.columns)
+
+    # 3.2 Age & Timing
+    data["HouseAge"] = data["YrSold"] - data["YearBuilt"]
+    data["RemodAge"] = data["YrSold"] - data["YearRemodAdd"]
+    data["IsNew"] = (data["YearBuilt"] == data["YrSold"]).astype(int)
+    data["IsRemod"] = (data["YearRemodAdd"] != data["YearBuilt"]).astype(int)
+
+    if "GarageYrBlt" in data.columns:
+        data["GarageAge"] = (data["YrSold"] - data["GarageYrBlt"]).clip(upper=200)
+        data["GarageAge"] = data["GarageAge"].fillna(data["HouseAge"])
+    else:
+        data["GarageAge"] = data["HouseAge"]
+
+    # 3.3 Binary Indicators
+    data["HasGarage"] = (data["GarageArea"] > 0).astype(int)
+    data["HasBasement"] = (data["TotalBsmtSF"] > 0).astype(int)
+    data["Has2ndFloor"] = (data["2ndFlrSF"] > 0).astype(int)
+    data["HasDeck"] = (data["WoodDeckSF"] > 0).astype(int)
+    data["HasPorch"] = (data["OpenPorchSF"] > 0).astype(int)
+
+    if "PoolArea" in data.columns:
+        data["HasPool"] = (data["PoolArea"] > 0).astype(int)
+    else:
+        data["HasPool"] = 0
+
+    if "EnclosedPorch" in data.columns:
+        data["HasEnclosedPorch"] = (data["EnclosedPorch"] > 0).astype(int)
+    else:
+        data["HasEnclosedPorch"] = 0
+
+    if "3SsnPorch" in data.columns:
+        data["Has3SsnPorch"] = (data["3SsnPorch"] > 0).astype(int)
+    else:
+        data["Has3SsnPorch"] = 0
+
+    if "ScreenPorch" in data.columns:
+        data["HasScreenPorch"] = (data["ScreenPorch"] > 0).astype(int)
+    else:
+        data["HasScreenPorch"] = 0
+
+    # 3.4 Quality Composites
+    data["QualScore"] = data["OverallQual"] * data["OverallCond"]
+    data["ExterScore"] = data["ExterQual_ord"] * data["ExterCond_ord"]
+    data["AvgQual"] = (data["OverallQual"] + data["ExterQual_ord"] + data["KitchenQual_ord"]) / 3
+    data["Qual_x_TotalSF"] = data["OverallQual"] * data["TotalSF"] / 1000
+    data["Qual_x_Area"] = data["OverallQual"] * data["GrLivArea"] / 1000
+    data["Age_x_Qual"] = data["HouseAge"] * data["OverallQual"]
+
+    if "BsmtFinSF1" in data.columns and "BsmtFinSF2" in data.columns:
+        data["BsmtFinRatio"] = (data["BsmtFinSF1"] + data["BsmtFinSF2"]) / (data["TotalBsmtSF"] + 1)
+    else:
+        data["BsmtFinRatio"] = 0
+
+    if "LowQualFinSF" in data.columns:
+        data["LowQualRatio"] = data["LowQualFinSF"] / (data["TotalSF"] + 1)
+    else:
+        data["LowQualRatio"] = 0
+
+    return data
+
+
 def encode_target(data: pd.DataFrame, y: pd.Series | None = None) -> pd.DataFrame:
     """Create neighborhood target encoding with smoothing.
 
@@ -203,19 +291,19 @@ def _assemble_features(data: pd.DataFrame) -> pd.DataFrame:
     ohe_cols = [c for c in data.columns if any(c.startswith(f"{f}_") for f in OHE_FEATURES)]
     te_cols = ["Neighborhood_te"]
 
-    stage2_features = BASE_NUMERIC + ordinal_cols + binary_cols + ohe_cols + te_cols
-    available = [c for c in stage2_features if c in data.columns]
-    missing = [c for c in stage2_features if c not in data.columns]
+    stage3_features = BASE_NUMERIC + ENGINEERED_FEATURES + ordinal_cols + binary_cols + ohe_cols + te_cols
+    available = [c for c in stage3_features if c in data.columns]
+    missing = [c for c in stage3_features if c not in data.columns]
     if missing:
         LOGGER.debug("Missing expected features (will be zero-filled): %s", missing)
     return data[available].copy()
 
 
 def prepare_training_data(data: pd.DataFrame) -> tuple[pd.DataFrame, pd.Series]:
-    """Prepare training data for the v2-stage-2 pipeline.
+    """Prepare training data for the v2-stage-3 pipeline.
 
-    Applies stage-1 imputation, ordinal/binary/OHE/target encoding, and assembles
-    the final feature matrix. Target is log1p(SalePrice).
+    Applies stage-1 imputation, stage-2 encodings, stage-3 engineered features,
+    and assembles the final feature matrix. Target is log1p(SalePrice).
     """
     global _FEATURE_COLUMNS
     data = data.copy()
@@ -223,6 +311,7 @@ def prepare_training_data(data: pd.DataFrame) -> tuple[pd.DataFrame, pd.Series]:
     data = impute_mas_vnr_area(data)
     data = fill_categorical_na(data)
     data = encode_ordinal(data)
+    data = add_engineered_features(data)
     data = encode_binary(data)
     data = encode_one_hot(data)
     data = encode_target(data, y=data[TARGET])
@@ -236,13 +325,14 @@ def prepare_training_data(data: pd.DataFrame) -> tuple[pd.DataFrame, pd.Series]:
 
 
 def prepare_prediction_data(data: pd.DataFrame) -> pd.DataFrame:
-    """Prepare unlabeled rows for prediction using the v2-stage-2 feature set."""
+    """Prepare unlabeled rows for prediction using the v2-stage-3 feature set."""
     global _FEATURE_COLUMNS
     data = data.copy()
     data = impute_lot_frontage(data)
     data = impute_mas_vnr_area(data)
     data = fill_categorical_na(data)
     data = encode_ordinal(data)
+    data = add_engineered_features(data)
     data = encode_binary(data)
     data = encode_one_hot(data)
     data = encode_target(data, y=None)
@@ -254,7 +344,7 @@ def prepare_prediction_data(data: pd.DataFrame) -> pd.DataFrame:
 
 
 def build_pipeline() -> Pipeline:
-    """Create preprocessing and model steps for the v2-stage-2 pipeline."""
+    """Create preprocessing and model steps for the v2-stage-3 pipeline."""
     return Pipeline(
         steps=[
             ("scaler", StandardScaler()),
