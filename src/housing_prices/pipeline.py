@@ -16,36 +16,61 @@ from sklearn.preprocessing import StandardScaler
 
 TARGET = "SalePrice"
 ID_COLUMN = "Id"
-
-# 23 base numeric columns used in v2-numeric
-BASE_NUMERIC = [
-    "OverallQual",
-    "OverallCond",
-    "GrLivArea",
-    "TotalBsmtSF",
-    "GarageArea",
-    "1stFlrSF",
-    "2ndFlrSF",
-    "YearBuilt",
-    "YearRemodAdd",
-    "YrSold",
-    "FullBath",
-    "HalfBath",
-    "BsmtFullBath",
-    "BsmtHalfBath",
-    "TotRmsAbvGrd",
-    "BedroomAbvGr",
-    "KitchenAbvGr",
-    "LotArea",
-    "LotFrontage",
-    "Fireplaces",
-    "MasVnrArea",
-    "WoodDeckSF",
-    "OpenPorchSF",
-]
-
 RANDOM_STATE = 42
 LOGGER = logging.getLogger("housing_prices")
+
+# Stage 1: base numeric columns (23)
+BASE_NUMERIC = [
+    "OverallQual", "OverallCond",
+    "GrLivArea", "TotalBsmtSF", "GarageArea", "1stFlrSF", "2ndFlrSF",
+    "YearBuilt", "YearRemodAdd", "YrSold",
+    "FullBath", "HalfBath", "BsmtFullBath", "BsmtHalfBath",
+    "TotRmsAbvGrd", "BedroomAbvGr", "KitchenAbvGr",
+    "LotArea", "LotFrontage",
+    "Fireplaces", "MasVnrArea",
+    "WoodDeckSF", "OpenPorchSF",
+]
+
+# Ordinal encoding maps
+QUALITY_MAP = {"None": 0, "Po": 1, "Fa": 2, "TA": 3, "Gd": 4, "Ex": 5}
+EXPOSURE_MAP = {"None": 0, "No": 1, "Mn": 2, "Av": 3, "Gd": 4}
+FINTYPE_MAP = {"None": 0, "Unf": 1, "LwQ": 2, "Rec": 3, "BLQ": 4, "ALQ": 5, "GLQ": 6}
+GARAGE_FINISH_MAP = {"None": 0, "Unf": 1, "RFn": 2, "Fin": 3}
+
+ORDINAL_MAP = {
+    "ExterQual": QUALITY_MAP,
+    "ExterCond": QUALITY_MAP,
+    "BsmtQual": QUALITY_MAP,
+    "BsmtCond": QUALITY_MAP,
+    "HeatingQC": QUALITY_MAP,
+    "KitchenQual": QUALITY_MAP,
+    "FireplaceQu": QUALITY_MAP,
+    "GarageQual": QUALITY_MAP,
+    "GarageCond": QUALITY_MAP,
+    "PoolQC": QUALITY_MAP,
+    "BsmtExposure": EXPOSURE_MAP,
+    "BsmtFinType1": FINTYPE_MAP,
+    "BsmtFinType2": FINTYPE_MAP,
+    "GarageFinish": GARAGE_FINISH_MAP,
+}
+
+# One-hot features
+OHE_FEATURES = [
+    "MSZoning", "BldgType", "HouseStyle", "Foundation",
+    "RoofStyle", "Heating", "GarageType", "SaleCondition",
+]
+
+# Categorical columns filled with 'None'
+CAT_FILL_NONE = [
+    "PoolQC", "MiscFeature", "Alley", "Fence", "FireplaceQu",
+    "GarageType", "GarageFinish", "GarageQual", "GarageCond",
+    "BsmtQual", "BsmtCond", "BsmtExposure", "BsmtFinType1", "BsmtFinType2",
+    "MasVnrType",
+]
+
+# Module-level state set during training and restored on load
+_FEATURE_COLUMNS: list[str] | None = None
+_NEIGHBORHOOD_STATS: pd.DataFrame | None = None
 
 
 @dataclass(frozen=True)
@@ -90,38 +115,146 @@ def impute_mas_vnr_area(data: pd.DataFrame) -> pd.DataFrame:
     return data
 
 
-def prepare_training_data(data: pd.DataFrame) -> tuple[pd.DataFrame, pd.Series]:
-    """Prepare training data for the v2-numeric pipeline.
+def fill_categorical_na(data: pd.DataFrame) -> pd.DataFrame:
+    """Fill missing categorical values with 'None' or mode as specified."""
+    data = data.copy()
+    for col in CAT_FILL_NONE:
+        if col in data.columns:
+            data[col] = data[col].fillna("None")
+    if "Electrical" in data.columns:
+        mode_val = data["Electrical"].mode()
+        if len(mode_val) > 0:
+            data["Electrical"] = data["Electrical"].fillna(mode_val[0])
+    return data
 
-    Uses only the 23 base numeric columns. Target is log1p(SalePrice).
+
+def encode_ordinal(data: pd.DataFrame) -> pd.DataFrame:
+    """Create ordinal encoded columns from categorical quality/finish/exposure maps."""
+    data = data.copy()
+    for col, mapping in ORDINAL_MAP.items():
+        if col in data.columns:
+            data[f"{col}_ord"] = data[col].map(mapping)
+    if "Functional" in data.columns:
+        data["Functional_ord"] = data["Functional"].map(
+            {"Sal": 0, "Sev": 1, "Maj2": 2, "Maj1": 3, "Mod": 4, "Min2": 5, "Min1": 6, "Typ": 7}
+        )
+    if "LandSlope" in data.columns:
+        data["LandSlope_ord"] = data["LandSlope"].map({"Gtl": 1, "Mod": 2, "Sev": 3})
+    if "PavedDrive" in data.columns:
+        data["PavedDrive_ord"] = data["PavedDrive"].map({"N": 0, "P": 1, "Y": 2})
+    return data
+
+
+def encode_binary(data: pd.DataFrame) -> pd.DataFrame:
+    """Create binary indicator columns."""
+    data = data.copy()
+    if "CentralAir" in data.columns:
+        data["CentralAir_bin"] = (data["CentralAir"] == "Y").astype(int)
+    if "Fireplaces" in data.columns:
+        data["HasFireplace"] = (data["Fireplaces"] > 0).astype(int)
+    return data
+
+
+def encode_one_hot(data: pd.DataFrame) -> pd.DataFrame:
+    """Create one-hot encoded columns for categorical features."""
+    data = data.copy()
+    for col in OHE_FEATURES:
+        if col in data.columns:
+            dummies = pd.get_dummies(data[col], prefix=col, drop_first=False)
+            data = pd.concat([data, dummies], axis=1)
+    return data
+
+
+def encode_target(data: pd.DataFrame, y: pd.Series | None = None) -> pd.DataFrame:
+    """Create neighborhood target encoding with smoothing.
+
+    During training (y provided) the stats are computed and cached globally.
+    During prediction (y is None) cached stats are reused.
     """
-    missing = [col for col in BASE_NUMERIC if col not in data.columns]
+    global _NEIGHBORHOOD_STATS
+    data = data.copy()
+    if "Neighborhood" not in data.columns:
+        raise ValueError("Neighborhood column required for target encoding")
+
+    if y is not None:
+        target_mean = y.mean()
+        temp = pd.DataFrame({"Neighborhood": data["Neighborhood"], "SalePrice": y})
+        neigh_stats = temp.groupby("Neighborhood")["SalePrice"].agg(["mean", "count"])
+        neigh_stats["smoothed"] = (
+            neigh_stats["mean"] * neigh_stats["count"] + target_mean * 10
+        ) / (neigh_stats["count"] + 10)
+        _NEIGHBORHOOD_STATS = neigh_stats
+
+    if _NEIGHBORHOOD_STATS is None:
+        raise RuntimeError(
+            "Neighborhood stats not computed. Run prepare_training_data first."
+        )
+
+    data["Neighborhood_te"] = data["Neighborhood"].map(_NEIGHBORHOOD_STATS["smoothed"])
+    return data
+
+
+def _assemble_features(data: pd.DataFrame) -> pd.DataFrame:
+    """Assemble the final feature matrix from preprocessed data."""
+    ordinal_cols = [f"{col}_ord" for col in ORDINAL_MAP.keys()] + [
+        "Functional_ord", "LandSlope_ord", "PavedDrive_ord"
+    ]
+    binary_cols = ["CentralAir_bin", "HasFireplace"]
+    ohe_cols = [c for c in data.columns if any(c.startswith(f"{f}_") for f in OHE_FEATURES)]
+    te_cols = ["Neighborhood_te"]
+
+    stage2_features = BASE_NUMERIC + ordinal_cols + binary_cols + ohe_cols + te_cols
+    available = [c for c in stage2_features if c in data.columns]
+    missing = [c for c in stage2_features if c not in data.columns]
     if missing:
-        raise ValueError(f"Missing expected columns: {missing}")
+        LOGGER.debug("Missing expected features (will be zero-filled): %s", missing)
+    return data[available].copy()
 
-    cleaned = impute_lot_frontage(data)
-    cleaned = impute_mas_vnr_area(cleaned)
 
-    X = cleaned[BASE_NUMERIC].copy()
-    y_log = np.log1p(cleaned[TARGET])
+def prepare_training_data(data: pd.DataFrame) -> tuple[pd.DataFrame, pd.Series]:
+    """Prepare training data for the v2-stage-2 pipeline.
 
+    Applies stage-1 imputation, ordinal/binary/OHE/target encoding, and assembles
+    the final feature matrix. Target is log1p(SalePrice).
+    """
+    global _FEATURE_COLUMNS
+    data = data.copy()
+    data = impute_lot_frontage(data)
+    data = impute_mas_vnr_area(data)
+    data = fill_categorical_na(data)
+    data = encode_ordinal(data)
+    data = encode_binary(data)
+    data = encode_one_hot(data)
+    data = encode_target(data, y=data[TARGET])
+
+    X = _assemble_features(data)
+    _FEATURE_COLUMNS = X.columns.tolist()
+
+    y_log = np.log1p(data[TARGET])
     LOGGER.debug("Prepared feature matrix shape: %s", X.shape)
     return X, y_log
 
 
 def prepare_prediction_data(data: pd.DataFrame) -> pd.DataFrame:
-    """Prepare unlabeled rows for prediction using the v2-numeric feature set."""
-    missing = [col for col in BASE_NUMERIC if col not in data.columns]
-    if missing:
-        raise ValueError(f"Missing expected columns: {missing}")
+    """Prepare unlabeled rows for prediction using the v2-stage-2 feature set."""
+    global _FEATURE_COLUMNS
+    data = data.copy()
+    data = impute_lot_frontage(data)
+    data = impute_mas_vnr_area(data)
+    data = fill_categorical_na(data)
+    data = encode_ordinal(data)
+    data = encode_binary(data)
+    data = encode_one_hot(data)
+    data = encode_target(data, y=None)
 
-    cleaned = impute_lot_frontage(data)
-    cleaned = impute_mas_vnr_area(cleaned)
-    return cleaned[BASE_NUMERIC].copy()
+    X = _assemble_features(data)
+    if _FEATURE_COLUMNS is not None:
+        X = X.reindex(columns=_FEATURE_COLUMNS, fill_value=0)
+    return X
 
 
 def build_pipeline() -> Pipeline:
-    """Create preprocessing and model steps for the v2-numeric pipeline."""
+    """Create preprocessing and model steps for the v2-stage-2 pipeline."""
     return Pipeline(
         steps=[
             ("scaler", StandardScaler()),
@@ -139,7 +272,6 @@ def train_and_evaluate(data: pd.DataFrame, test_size: float = 0.2) -> TrainingRe
     X, y_log = prepare_training_data(data)
     LOGGER.debug("Feature matrix shape before split: %s", X.shape)
 
-    # 5-fold CV on the full training data for the primary metric
     kf = KFold(n_splits=5, shuffle=True, random_state=RANDOM_STATE)
     cv_scores = cross_val_score(
         build_pipeline(),
@@ -151,21 +283,20 @@ def train_and_evaluate(data: pd.DataFrame, test_size: float = 0.2) -> TrainingRe
     cv_rmse_log = float(-cv_scores.mean())
     LOGGER.debug("CV RMSE (log): %.5f", cv_rmse_log)
 
-    # Train/validation split for predictions report
     X_train, X_valid, y_train_log, y_valid_log = train_test_split(
         X,
         y_log,
         test_size=test_size,
         random_state=RANDOM_STATE,
     )
-    LOGGER.debug("Training split shape: %s; validation split shape: %s", X_train.shape, X_valid.shape)
+    LOGGER.debug(
+        "Training split shape: %s; validation split shape: %s", X_train.shape, X_valid.shape
+    )
 
     model = build_pipeline()
     model.fit(X_train, y_train_log)
 
     y_pred_log = model.predict(X_valid)
-
-    # Convert log predictions back to dollar space for reporting
     y_valid_dollars = np.expm1(y_valid_log)
     y_pred_dollars = np.expm1(y_pred_log)
 
@@ -196,16 +327,25 @@ def fit_full_model(data: pd.DataFrame) -> Pipeline:
 
 
 def save_model(model: Pipeline, path: Path) -> None:
-    """Save the fitted sklearn pipeline to disk."""
+    """Save the fitted sklearn pipeline and feature artifacts to disk."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    joblib.dump(model, path)
+    artifacts = {
+        "pipeline": model,
+        "feature_columns": _FEATURE_COLUMNS,
+        "neighborhood_stats": _NEIGHBORHOOD_STATS,
+    }
+    joblib.dump(artifacts, path)
 
 
 def load_model(path: Path) -> Pipeline:
-    """Load a previously saved sklearn pipeline from disk."""
+    """Load a previously saved sklearn pipeline and restore feature artifacts."""
+    global _FEATURE_COLUMNS, _NEIGHBORHOOD_STATS
     if not path.exists():
         raise FileNotFoundError(f"Could not find trained model at {path}")
-    return joblib.load(path)
+    artifacts = joblib.load(path)
+    _FEATURE_COLUMNS = artifacts.get("feature_columns")
+    _NEIGHBORHOOD_STATS = artifacts.get("neighborhood_stats")
+    return artifacts["pipeline"]
 
 
 def make_submission(model: Pipeline, test_data: pd.DataFrame) -> pd.DataFrame:
