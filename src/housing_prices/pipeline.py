@@ -58,6 +58,7 @@ ORDINAL_MAP = {
 OHE_FEATURES = [
     "MSZoning", "BldgType", "HouseStyle", "Foundation",
     "RoofStyle", "Heating", "GarageType", "SaleCondition",
+    "SaleType",
 ]
 
 # Categorical columns filled with 'None'
@@ -76,6 +77,15 @@ ENGINEERED_FEATURES = [
     "HasPool", "HasEnclosedPorch", "Has3SsnPorch", "HasScreenPorch",
     "QualScore", "ExterScore", "AvgQual", "Qual_x_TotalSF", "Qual_x_Area",
     "Age_x_Qual", "BsmtFinRatio", "LowQualRatio",
+]
+
+# Stage 4: raw signals + polynomial + interaction features
+STAGE_4_RAW_FEATURES = ["GarageCars", "BsmtUnfSF", "MiscVal", "PoolArea"]
+STAGE_4_ENGINEERED_FEATURES = [
+    "Log_LotArea", "Log_TotalSF", "Log_GrLivArea",
+    "OverallQual_sq", "GrLivArea_sq",
+    "Qual_x_Age", "SF_x_Age",
+    "MoSold_sin", "MoSold_cos",
 ]
 
 # Module-level state set during training and restored on load
@@ -253,6 +263,43 @@ def add_engineered_features(data: pd.DataFrame) -> pd.DataFrame:
     return data
 
 
+def add_stage_4_features(data: pd.DataFrame) -> pd.DataFrame:
+    """Add stage-4 raw signals, log transforms, polynomials, and interactions."""
+    data = data.copy()
+
+    # 4.1 Impute raw signals
+    for col in STAGE_4_RAW_FEATURES:
+        if col in data.columns:
+            data[col] = data[col].fillna(0)
+
+    # 4.2 Cyclical month encoding
+    if "MoSold" in data.columns:
+        data["MoSold_sin"] = np.sin(2 * np.pi * data["MoSold"] / 12)
+        data["MoSold_cos"] = np.cos(2 * np.pi * data["MoSold"] / 12)
+
+    # 4.3 Log transforms
+    if "LotArea" in data.columns:
+        data["Log_LotArea"] = np.log1p(data["LotArea"])
+    if "TotalSF" in data.columns:
+        data["Log_TotalSF"] = np.log1p(data["TotalSF"])
+    if "GrLivArea" in data.columns:
+        data["Log_GrLivArea"] = np.log1p(data["GrLivArea"])
+
+    # 4.4 Polynomial terms
+    if "OverallQual" in data.columns:
+        data["OverallQual_sq"] = data["OverallQual"] ** 2
+    if "GrLivArea" in data.columns:
+        data["GrLivArea_sq"] = (data["GrLivArea"] / 1000) ** 2
+
+    # 4.5 Non-collinear interactions
+    if "OverallQual" in data.columns and "HouseAge" in data.columns:
+        data["Qual_x_Age"] = data["OverallQual"] * np.log1p(data["HouseAge"])
+    if "TotalSF" in data.columns and "HouseAge" in data.columns:
+        data["SF_x_Age"] = data["TotalSF"] * np.log1p(data["HouseAge"])
+
+    return data
+
+
 def encode_target(data: pd.DataFrame, y: pd.Series | None = None) -> pd.DataFrame:
     """Create neighborhood target encoding with smoothing.
 
@@ -291,19 +338,29 @@ def _assemble_features(data: pd.DataFrame) -> pd.DataFrame:
     ohe_cols = [c for c in data.columns if any(c.startswith(f"{f}_") for f in OHE_FEATURES)]
     te_cols = ["Neighborhood_te"]
 
-    stage3_features = BASE_NUMERIC + ENGINEERED_FEATURES + ordinal_cols + binary_cols + ohe_cols + te_cols
-    available = [c for c in stage3_features if c in data.columns]
-    missing = [c for c in stage3_features if c not in data.columns]
+    stage4_features = (
+        BASE_NUMERIC
+        + ENGINEERED_FEATURES
+        + STAGE_4_RAW_FEATURES
+        + STAGE_4_ENGINEERED_FEATURES
+        + ordinal_cols
+        + binary_cols
+        + ohe_cols
+        + te_cols
+    )
+    available = [c for c in stage4_features if c in data.columns]
+    missing = [c for c in stage4_features if c not in data.columns]
     if missing:
         LOGGER.debug("Missing expected features (will be zero-filled): %s", missing)
     return data[available].copy()
 
 
 def prepare_training_data(data: pd.DataFrame) -> tuple[pd.DataFrame, pd.Series]:
-    """Prepare training data for the v2-stage-3 pipeline.
+    """Prepare training data for the v2-stage-4 pipeline.
 
     Applies stage-1 imputation, stage-2 encodings, stage-3 engineered features,
-    and assembles the final feature matrix. Target is log1p(SalePrice).
+    stage-4 raw signals/polynomials/interactions, and assembles the final feature
+    matrix. Target is log1p(SalePrice).
     """
     global _FEATURE_COLUMNS
     data = data.copy()
@@ -312,6 +369,7 @@ def prepare_training_data(data: pd.DataFrame) -> tuple[pd.DataFrame, pd.Series]:
     data = fill_categorical_na(data)
     data = encode_ordinal(data)
     data = add_engineered_features(data)
+    data = add_stage_4_features(data)
     data = encode_binary(data)
     data = encode_one_hot(data)
     data = encode_target(data, y=data[TARGET])
@@ -325,7 +383,7 @@ def prepare_training_data(data: pd.DataFrame) -> tuple[pd.DataFrame, pd.Series]:
 
 
 def prepare_prediction_data(data: pd.DataFrame) -> pd.DataFrame:
-    """Prepare unlabeled rows for prediction using the v2-stage-3 feature set."""
+    """Prepare unlabeled rows for prediction using the v2-stage-4 feature set."""
     global _FEATURE_COLUMNS
     data = data.copy()
     data = impute_lot_frontage(data)
@@ -333,6 +391,7 @@ def prepare_prediction_data(data: pd.DataFrame) -> pd.DataFrame:
     data = fill_categorical_na(data)
     data = encode_ordinal(data)
     data = add_engineered_features(data)
+    data = add_stage_4_features(data)
     data = encode_binary(data)
     data = encode_one_hot(data)
     data = encode_target(data, y=None)
@@ -344,7 +403,7 @@ def prepare_prediction_data(data: pd.DataFrame) -> pd.DataFrame:
 
 
 def build_pipeline() -> Pipeline:
-    """Create preprocessing and model steps for the v2-stage-3 pipeline."""
+    """Create preprocessing and model steps for the v2-stage-4 pipeline."""
     return Pipeline(
         steps=[
             ("scaler", StandardScaler()),

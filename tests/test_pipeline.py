@@ -14,7 +14,10 @@ from src.housing_prices.pipeline import (
     ENGINEERED_FEATURES,
     OHE_FEATURES,
     ORDINAL_MAP,
+    STAGE_4_ENGINEERED_FEATURES,
+    STAGE_4_RAW_FEATURES,
     add_engineered_features,
+    add_stage_4_features,
     build_pipeline,
     encode_binary,
     encode_one_hot,
@@ -31,7 +34,7 @@ from src.housing_prices.pipeline import (
 
 class PipelineTests(unittest.TestCase):
     def make_training_data(self) -> pd.DataFrame:
-        """Minimal synthetic data covering all stage-3 columns."""
+        """Minimal synthetic data covering all stage-4 columns."""
         return pd.DataFrame(
             {
                 # Identifiers & target
@@ -106,6 +109,12 @@ class PipelineTests(unittest.TestCase):
                 "RoofStyle": ["Gable", "Hip", "Gable", "Flat", "Hip", "Gable"],
                 "Heating": ["GasA", "GasA", "GasW", "GasA", "Grav", "GasA"],
                 "SaleCondition": ["Normal", "Normal", "Partial", "Abnorml", "Normal", "Partial"],
+                # Stage 4 raw columns
+                "SaleType": ["WD", "WD", "New", "COD", "WD", "New"],
+                "GarageCars": [1, 2, 1, 2, 3, 2],
+                "BsmtUnfSF": [200, 100, 0, 200, 100, 0],
+                "MoSold": [1, 4, 7, 10, 3, 6],
+                "MiscVal": [0, 500, 0, 1000, 0, 2000],
             }
         )
 
@@ -301,6 +310,66 @@ class PipelineTests(unittest.TestCase):
         # LowQualRatio = 0/(1700+1) = 0
         self.assertEqual(0.0, result.loc[0, "LowQualRatio"])
 
+    def test_add_stage_4_features_creates_expected_columns(self) -> None:
+        data = self.make_training_data()
+        data = fill_categorical_na(data)
+        data = encode_ordinal(data)
+        data = add_engineered_features(data)
+        data = add_stage_4_features(data)
+        data = encode_one_hot(data)
+
+        for col in STAGE_4_RAW_FEATURES:
+            self.assertIn(col, data.columns)
+        for col in STAGE_4_ENGINEERED_FEATURES:
+            self.assertIn(col, data.columns)
+        # SaleType should be one-hot encoded
+        self.assertIn("SaleType_WD", data.columns)
+
+    def test_add_stage_4_features_computes_logs_and_polynomials(self) -> None:
+        data = self.make_training_data()
+        data = encode_ordinal(data)
+        data = add_engineered_features(data)
+        result = add_stage_4_features(data)
+
+        # Row 0: LotArea=5000 -> Log_LotArea=log(5001)
+        self.assertAlmostEqual(np.log1p(5000), result.loc[0, "Log_LotArea"], places=5)
+        # TotalSF=1700 -> Log_TotalSF=log(1701)
+        self.assertAlmostEqual(np.log1p(1700), result.loc[0, "Log_TotalSF"], places=5)
+        # OverallQual=5 -> OverallQual_sq=25
+        self.assertEqual(25, result.loc[0, "OverallQual_sq"])
+        # GrLivArea=1200 -> GrLivArea_sq=(1.2)^2=1.44
+        self.assertAlmostEqual(1.44, result.loc[0, "GrLivArea_sq"], places=5)
+
+    def test_add_stage_4_features_computes_interactions(self) -> None:
+        data = self.make_training_data()
+        data = encode_ordinal(data)
+        data = add_engineered_features(data)
+        result = add_stage_4_features(data)
+
+        # Row 0: OverallQual=5, HouseAge=30 -> Qual_x_Age = 5 * log(31)
+        self.assertAlmostEqual(5 * np.log1p(30), result.loc[0, "Qual_x_Age"], places=5)
+        # TotalSF=1700, HouseAge=30 -> SF_x_Age = 1700 * log(31)
+        self.assertAlmostEqual(1700 * np.log1p(30), result.loc[0, "SF_x_Age"], places=5)
+
+    def test_add_stage_4_features_computes_cyclical_mosold(self) -> None:
+        data = self.make_training_data()
+        result = add_stage_4_features(data)
+
+        # MoSold values: [1, 4, 7, 10, 3, 6]
+        # sin(2*pi*1/12) = sin(pi/6) = 0.5
+        self.assertAlmostEqual(0.5, result.loc[0, "MoSold_sin"], places=5)
+        # cos(2*pi*1/12) = cos(pi/6) = sqrt(3)/2
+        self.assertAlmostEqual(np.sqrt(3) / 2, result.loc[0, "MoSold_cos"], places=5)
+
+    def test_add_stage_4_features_imputes_missing_raw(self) -> None:
+        data = pd.DataFrame({"GarageCars": [1, None, 2], "BsmtUnfSF": [100, 200, None], "MiscVal": [0, None, 500]})
+        result = add_stage_4_features(data)
+        self.assertEqual(1, result.loc[0, "GarageCars"])
+        self.assertEqual(0, result.loc[1, "GarageCars"])
+        self.assertEqual(100, result.loc[0, "BsmtUnfSF"])
+        self.assertEqual(0, result.loc[2, "BsmtUnfSF"])
+        self.assertEqual(0, result.loc[1, "MiscVal"])
+
     def test_prepare_prediction_data_aligns_to_training_columns(self) -> None:
         train_data = self.make_training_data()
         X_train, _ = prepare_training_data(train_data)
@@ -338,11 +407,11 @@ class PipelineTests(unittest.TestCase):
 
         self.assertEqual(1, len(history))
         self.assertEqual(
-            "Ridge(alpha=10.0) with StandardScaler, log-target, stage-3 features",
+            "Ridge(alpha=10.0) with StandardScaler, log-target, stage-4 features",
             history.loc[0, "model"],
         )
         self.assertEqual(
-            "v2-stage-3 (stage-2 + engineered aggregates/age/binary/quality)",
+            "v2-stage-4 (stage-3 + GarageCars/SaleType/logs/polynomials/interactions)",
             history.loc[0, "features"],
         )
         self.assertEqual(0.15, history.loc[0, "cv_rmse_log"])
