@@ -17,8 +17,23 @@ from sklearn.preprocessing import OneHotEncoder
 
 TARGET = "SalePrice"
 ID_COLUMN = "Id"
-CATEGORICAL_FEATURES: list[str] = []
+CATEGORICAL_FEATURES = ["Neighborhood"]
 DROP_NUMERIC_COLUMNS = [ID_COLUMN, "LotFrontage"]
+SOURCE_COLUMNS_REPLACED_BY_ENGINEERED_FEATURES = [
+    "TotalBsmtSF",
+    "1stFlrSF",
+    "2ndFlrSF",
+    "FullBath",
+    "HalfBath",
+    "BsmtFullBath",
+    "BsmtHalfBath",
+    "YearBuilt",
+    "YearRemodAdd",
+    "OpenPorchSF",
+    "EnclosedPorch",
+    "3SsnPorch",
+    "ScreenPorch",
+]
 ENGINEERED_FEATURES = [
     "TotalSF",
     "TotalBath",
@@ -64,11 +79,10 @@ def split_features_target(data: pd.DataFrame) -> tuple[pd.DataFrame, pd.Series]:
 
 
 def prepare_training_data(data: pd.DataFrame) -> tuple[pd.DataFrame, pd.Series]:
-    """Prepare training data for the numeric-only baseline.
+    """Prepare training data for group 2 engineered features plus Neighborhood.
 
-    This matches the notebook's first model: numeric columns only after dropping
-    ``Id`` and ``LotFrontage``, dropping missing ``MasVnrArea`` rows, and filling
-    missing ``GarageYrBlt`` with ``0``.
+    We create aggregate features, remove the raw source columns they replace,
+    and add ``Neighborhood`` as the only one-hot encoded categorical feature.
     """
     missing_features = [feature for feature in CATEGORICAL_FEATURES if feature not in data.columns]
     if missing_features:
@@ -82,8 +96,10 @@ def prepare_training_data(data: pd.DataFrame) -> tuple[pd.DataFrame, pd.Series]:
     )
     X_numeric["GarageYrBlt"] = X_numeric["GarageYrBlt"].fillna(0)
     X_numeric = add_engineered_features(X_numeric)
+    X_numeric = drop_engineered_source_columns(X_numeric)
 
     X = X_numeric.copy()
+    X[CATEGORICAL_FEATURES] = cleaned[CATEGORICAL_FEATURES]
     LOGGER.debug("Prepared feature matrix shape: %s", X.shape)
     return X, y
 
@@ -110,8 +126,16 @@ def add_engineered_features(features: pd.DataFrame) -> pd.DataFrame:
     return features
 
 
+def drop_engineered_source_columns(features: pd.DataFrame) -> pd.DataFrame:
+    """Remove raw numeric columns already represented by engineered aggregates."""
+    return features.drop(columns=SOURCE_COLUMNS_REPLACED_BY_ENGINEERED_FEATURES, errors="ignore")
+
+
 def prepare_prediction_data(data: pd.DataFrame) -> pd.DataFrame:
-    """Prepare unlabeled rows for prediction using numeric-only features."""
+    """Prepare unlabeled rows for prediction using group 2 plus Neighborhood."""
+    missing_features = [feature for feature in CATEGORICAL_FEATURES if feature not in data.columns]
+    if missing_features:
+        raise ValueError(f"Missing expected categorical columns: {missing_features}")
 
     X_numeric = data.select_dtypes(include="number").drop(
         columns=DROP_NUMERIC_COLUMNS,
@@ -120,13 +144,18 @@ def prepare_prediction_data(data: pd.DataFrame) -> pd.DataFrame:
     if "GarageYrBlt" in X_numeric.columns:
         X_numeric["GarageYrBlt"] = X_numeric["GarageYrBlt"].fillna(0)
 
-    return add_engineered_features(X_numeric)
+    X_numeric = add_engineered_features(X_numeric)
+    X_numeric = drop_engineered_source_columns(X_numeric)
+
+    X = X_numeric.copy()
+    X[CATEGORICAL_FEATURES] = data[CATEGORICAL_FEATURES]
+    return X
 
 
 def build_pipeline(features: pd.DataFrame) -> Pipeline:
-    """Create preprocessing and model steps from numeric-only features.
+    """Create preprocessing and model steps from group 2 plus Neighborhood.
 
-    Object columns are ignored in this baseline experiment.
+    Only ``Neighborhood`` is one-hot encoded.
     """
     numeric_features = features.select_dtypes(include="number").columns.tolist()
     categorical_features = CATEGORICAL_FEATURES

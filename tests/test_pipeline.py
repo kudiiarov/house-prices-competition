@@ -78,10 +78,12 @@ class PipelineTests(unittest.TestCase):
 
         preprocessor = model.named_steps["preprocessor"]
         numeric_features = preprocessor.transformers[0][2]
+        categorical_features = preprocessor.transformers[1][2]
 
         self.assertIsInstance(model.named_steps["model"], LinearRegression)
-        self.assertEqual([], CATEGORICAL_FEATURES)
-        self.assertEqual(1, len(preprocessor.transformers))
+        self.assertEqual(["Neighborhood"], CATEGORICAL_FEATURES)
+        self.assertEqual(2, len(preprocessor.transformers))
+        self.assertEqual(["Neighborhood"], categorical_features)
         self.assertNotIn("Neighborhood", numeric_features)
         self.assertNotIn("LotFrontage", numeric_features)
 
@@ -96,12 +98,36 @@ class PipelineTests(unittest.TestCase):
         self.assertIn("RemodAge", X.columns)
         self.assertIn("TotalPorchSF", X.columns)
         self.assertIn("QualityTotalSF", X.columns)
+        self.assertIn("Neighborhood", X.columns)
         self.assertEqual(1700, X.loc[0, "TotalSF"])
         self.assertEqual(1.0, X.loc[0, "TotalBath"])
         self.assertEqual(30, X.loc[0, "HouseAge"])
         self.assertEqual(25, X.loc[0, "RemodAge"])
         self.assertEqual(10, X.loc[0, "TotalPorchSF"])
         self.assertEqual(8500, X.loc[0, "QualityTotalSF"])
+
+    def test_prepare_training_data_removes_source_columns_for_engineered_totals(self) -> None:
+        data = self.make_training_data()
+
+        X, _ = prepare_training_data(data)
+
+        removed_source_columns = {
+            "TotalBsmtSF",
+            "1stFlrSF",
+            "2ndFlrSF",
+            "FullBath",
+            "HalfBath",
+            "BsmtFullBath",
+            "BsmtHalfBath",
+            "YearBuilt",
+            "YearRemodAdd",
+            "OpenPorchSF",
+            "EnclosedPorch",
+            "3SsnPorch",
+            "ScreenPorch",
+        }
+
+        self.assertTrue(removed_source_columns.isdisjoint(X.columns))
 
     def test_prepare_training_data_uses_notebook_cleaning(self) -> None:
         data = pd.DataFrame(
@@ -183,7 +209,7 @@ class PipelineTests(unittest.TestCase):
 
         self.assertEqual(1, len(history))
         self.assertEqual("LinearRegression", history.loc[0, "model"])
-        self.assertEqual("numeric + engineered groups 1-2", history.loc[0, "features"])
+        self.assertEqual("group 2 pruned + Neighborhood", history.loc[0, "features"])
         self.assertEqual(0.9, history.loc[0, "r2"])
 
 
