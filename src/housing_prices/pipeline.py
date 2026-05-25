@@ -25,6 +25,7 @@ ENGINEERED_FEATURES = [
     "HouseAge",
     "RemodAge",
     "TotalPorchSF",
+    "QualityTotalSF",
 ]
 RANDOM_STATE = 42
 LOGGER = logging.getLogger("housing_prices")
@@ -105,6 +106,7 @@ def add_engineered_features(features: pd.DataFrame) -> pd.DataFrame:
         + features["3SsnPorch"]
         + features["ScreenPorch"]
     )
+    features["QualityTotalSF"] = features["OverallQual"] * features["TotalSF"]
     return features
 
 

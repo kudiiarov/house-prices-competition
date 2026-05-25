@@ -95,11 +95,13 @@ class PipelineTests(unittest.TestCase):
         self.assertIn("HouseAge", X.columns)
         self.assertIn("RemodAge", X.columns)
         self.assertIn("TotalPorchSF", X.columns)
+        self.assertIn("QualityTotalSF", X.columns)
         self.assertEqual(1700, X.loc[0, "TotalSF"])
         self.assertEqual(1.0, X.loc[0, "TotalBath"])
         self.assertEqual(30, X.loc[0, "HouseAge"])
         self.assertEqual(25, X.loc[0, "RemodAge"])
         self.assertEqual(10, X.loc[0, "TotalPorchSF"])
+        self.assertEqual(8500, X.loc[0, "QualityTotalSF"])
 
     def test_prepare_training_data_uses_notebook_cleaning(self) -> None:
         data = pd.DataFrame(
@@ -107,6 +109,7 @@ class PipelineTests(unittest.TestCase):
                 "Id": [1, 2],
                 "LotFrontage": [65, None],
                 "LotArea": [5000, 6200],
+                "OverallQual": [5, 6],
                 "YearBuilt": [1990, 2000],
                 "YearRemodAdd": [1995, 2005],
                 "YrSold": [2020, 2020],
@@ -180,7 +183,7 @@ class PipelineTests(unittest.TestCase):
 
         self.assertEqual(1, len(history))
         self.assertEqual("LinearRegression", history.loc[0, "model"])
-        self.assertEqual("numeric + engineered group 1", history.loc[0, "features"])
+        self.assertEqual("numeric + engineered groups 1-2", history.loc[0, "features"])
         self.assertEqual(0.9, history.loc[0, "r2"])
 
 
