@@ -3,14 +3,18 @@ from pathlib import Path
 import tempfile
 import unittest
 
+import numpy as np
 import pandas as pd
+from sklearn.linear_model import Ridge
+from sklearn.preprocessing import StandardScaler
 
 import main
-from sklearn.linear_model import Ridge
-
 from src.housing_prices.pipeline import (
-    CATEGORICAL_FEATURES,
+    BASE_NUMERIC,
     build_pipeline,
+    impute_lot_frontage,
+    impute_mas_vnr_area,
+    prepare_prediction_data,
     prepare_training_data,
     train_and_evaluate,
 )
@@ -18,47 +22,34 @@ from src.housing_prices.pipeline import (
 
 class PipelineTests(unittest.TestCase):
     def make_training_data(self) -> pd.DataFrame:
+        """Minimal synthetic data that covers all 23 base numeric columns."""
         return pd.DataFrame(
             {
                 "Id": [1, 2, 3, 4, 5, 6],
-                "LotFrontage": [65, 70, 80, 75, 90, 100],
-                "LotArea": [5000, 6200, 7100, 8300, 9100, 12000],
                 "OverallQual": [5, 6, 6, 7, 8, 9],
+                "OverallCond": [5, 5, 6, 6, 7, 8],
+                "GrLivArea": [1200, 1400, 1600, 1800, 2000, 2400],
+                "TotalBsmtSF": [800, 900, 1000, 1100, 1200, 1300],
+                "GarageArea": [400, 450, 500, 550, 600, 700],
+                "1stFlrSF": [900, 950, 1000, 1100, 1200, 1300],
+                "2ndFlrSF": [0, 500, 0, 600, 0, 700],
                 "YearBuilt": [1990, 1995, 2000, 2005, 2010, 2015],
                 "YearRemodAdd": [1995, 1995, 2001, 2008, 2010, 2018],
                 "YrSold": [2020, 2020, 2020, 2020, 2020, 2020],
-                "TotalBsmtSF": [800, 900, 1000, 1100, 1200, 1300],
-                "1stFlrSF": [900, 950, 1000, 1100, 1200, 1300],
-                "2ndFlrSF": [0, 500, 0, 600, 0, 700],
                 "FullBath": [1, 1, 2, 2, 2, 3],
                 "HalfBath": [0, 1, 0, 1, 1, 0],
                 "BsmtFullBath": [0, 1, 0, 1, 1, 1],
                 "BsmtHalfBath": [0, 0, 1, 0, 0, 1],
+                "TotRmsAbvGrd": [5, 6, 6, 7, 7, 8],
+                "BedroomAbvGr": [2, 3, 3, 3, 4, 4],
+                "KitchenAbvGr": [1, 1, 1, 1, 1, 1],
+                "LotArea": [5000, 6200, 7100, 8300, 9100, 12000],
+                "LotFrontage": [65, 70, None, 75, 90, 100],
+                "Fireplaces": [0, 1, 1, 1, 2, 2],
+                "MasVnrArea": [0, 10, None, 30, 40, 50],
+                "WoodDeckSF": [0, 50, 100, 150, 200, 250],
                 "OpenPorchSF": [10, 20, 30, 40, 50, 60],
-                "EnclosedPorch": [0, 5, 0, 10, 0, 15],
-                "3SsnPorch": [0, 0, 5, 0, 10, 0],
-                "ScreenPorch": [0, 10, 0, 20, 0, 30],
-                "GarageYrBlt": [2000, None, 2005, 2008, 2010, 2015],
-                "MasVnrArea": [0, 10, 20, 30, 40, 50],
-                "MSZoning": ["RL", "RL", "RM", "RM", "RL", "FV"],
-                "Alley": [None, "Grvl", None, "Pave", None, None],
-                "LandContour": ["Lvl", "Bnk", "Lvl", "HLS", "Low", "Lvl"],
-                "LotConfig": ["Inside", "FR2", "Corner", "Inside", "CulDSac", "Inside"],
                 "Neighborhood": ["A", "A", "B", "B", "C", "C"],
-                "Condition1": ["Norm", "Feedr", "Norm", "Artery", "Norm", "PosN"],
-                "BldgType": ["1Fam", "1Fam", "Duplex", "1Fam", "TwnhsE", "1Fam"],
-                "HouseStyle": ["1Story", "2Story", "1Story", "2Story", "1Story", "2Story"],
-                "RoofStyle": ["Gable", "Hip", "Gable", "Flat", "Hip", "Gable"],
-                "Exterior1st": ["VinylSd", "MetalSd", "Wd Sdng", "VinylSd", "BrkFace", "VinylSd"],
-                "Exterior2nd": ["VinylSd", "MetalSd", "Wd Sdng", "VinylSd", "BrkFace", "VinylSd"],
-                "MasVnrType": ["None", "BrkFace", "None", "Stone", "BrkFace", "None"],
-                "Foundation": ["PConc", "CBlock", "BrkTil", "PConc", "PConc", "CBlock"],
-                "Heating": ["GasA", "GasA", "GasW", "GasA", "Grav", "GasA"],
-                "Electrical": ["SBrkr", "FuseA", "SBrkr", "FuseF", "SBrkr", "SBrkr"],
-                "GarageType": ["Attchd", "Detchd", "BuiltIn", "Attchd", "Basment", "Attchd"],
-                "SaleType": ["WD", "WD", "New", "COD", "WD", "New"],
-                "SaleCondition": ["Normal", "Normal", "Partial", "Abnorml", "Normal", "Partial"],
-                "KitchenQual": ["TA", "Gd", "TA", "Ex", "Gd", "TA"],
                 "SalePrice": [120000, 145000, 160000, 210000, 260000, 320000],
             }
         )
@@ -68,126 +59,87 @@ class PipelineTests(unittest.TestCase):
 
         result = train_and_evaluate(data, test_size=0.33)
 
-        self.assertEqual({"mae", "rmse", "r2"}, set(result.metrics))
+        self.assertIn("cv_rmse_log", result.metrics)
+        self.assertIn("mae", result.metrics)
+        self.assertIn("rmse", result.metrics)
+        self.assertIn("r2", result.metrics)
         self.assertEqual(2, len(result.predictions))
 
-    def test_pipeline_uses_numeric_features_only(self) -> None:
-        data = self.make_training_data()
-        X, _ = prepare_training_data(data)
-        model = build_pipeline(X)
+    def test_pipeline_uses_standard_scaler_and_ridge(self) -> None:
+        model = build_pipeline()
 
-        preprocessor = model.named_steps["preprocessor"]
-        numeric_features = preprocessor.transformers[0][2]
-        categorical_features = preprocessor.transformers[1][2]
-
+        self.assertIsInstance(model.named_steps["scaler"], StandardScaler)
         self.assertIsInstance(model.named_steps["model"], Ridge)
         self.assertEqual(10.0, model.named_steps["model"].alpha)
-        expected_categorical_features = ["Neighborhood", "SaleCondition", "SaleType"]
 
-        self.assertEqual(expected_categorical_features, CATEGORICAL_FEATURES)
-        self.assertEqual(2, len(preprocessor.transformers))
-        self.assertEqual(expected_categorical_features, categorical_features)
-        self.assertNotIn("Neighborhood", numeric_features)
-        self.assertNotIn("SaleCondition", numeric_features)
-        self.assertNotIn("SaleType", numeric_features)
-        self.assertNotIn("LotFrontage", numeric_features)
+    def test_prepare_training_data_returns_log_target(self) -> None:
+        data = self.make_training_data()
 
-    def test_prepare_training_data_adds_group_1_engineered_features(self) -> None:
+        X, y_log = prepare_training_data(data)
+
+        self.assertEqual(list(BASE_NUMERIC), list(X.columns))
+        self.assertTrue(np.allclose(y_log.values, np.log1p(data["SalePrice"].values)))
+
+    def test_prepare_training_data_imputes_lot_frontage_by_neighborhood(self) -> None:
         data = self.make_training_data()
 
         X, _ = prepare_training_data(data)
 
-        self.assertIn("TotalSF", X.columns)
-        self.assertIn("TotalBath", X.columns)
-        self.assertIn("HouseAge", X.columns)
-        self.assertIn("RemodAge", X.columns)
-        self.assertIn("TotalPorchSF", X.columns)
-        self.assertIn("QualityTotalSF", X.columns)
-        self.assertIn("Neighborhood", X.columns)
-        self.assertIn("SaleCondition", X.columns)
-        self.assertIn("SaleType", X.columns)
-        self.assertEqual(1700, X.loc[0, "TotalSF"])
-        self.assertEqual(1.0, X.loc[0, "TotalBath"])
-        self.assertEqual(30, X.loc[0, "HouseAge"])
-        self.assertEqual(25, X.loc[0, "RemodAge"])
-        self.assertEqual(10, X.loc[0, "TotalPorchSF"])
-        self.assertEqual(8500, X.loc[0, "QualityTotalSF"])
+        # Neighborhood A has LotFrontage [65, 70] — no NaNs, stays unchanged
+        # Neighborhood B has LotFrontage [None, 75] — imputed with median 75
+        # Neighborhood C has LotFrontage [90, 100] — no NaNs, stays unchanged
+        self.assertEqual(65.0, X.loc[0, "LotFrontage"])
+        self.assertEqual(70.0, X.loc[1, "LotFrontage"])
+        self.assertEqual(75.0, X.loc[2, "LotFrontage"])
+        self.assertEqual(75.0, X.loc[3, "LotFrontage"])
+        self.assertEqual(90.0, X.loc[4, "LotFrontage"])
+        self.assertEqual(100.0, X.loc[5, "LotFrontage"])
 
-    def test_prepare_training_data_removes_source_columns_for_engineered_totals(self) -> None:
+    def test_prepare_training_data_fills_mas_vnr_area_with_zero(self) -> None:
         data = self.make_training_data()
 
         X, _ = prepare_training_data(data)
 
-        removed_source_columns = {
-            "TotalBsmtSF",
-            "1stFlrSF",
-            "2ndFlrSF",
-            "FullBath",
-            "HalfBath",
-            "BsmtFullBath",
-            "BsmtHalfBath",
-            "YearBuilt",
-            "YearRemodAdd",
-            "OpenPorchSF",
-            "EnclosedPorch",
-            "3SsnPorch",
-            "ScreenPorch",
-        }
+        self.assertEqual(0, X.loc[0, "MasVnrArea"])
+        self.assertEqual(10, X.loc[1, "MasVnrArea"])
+        self.assertEqual(0, X.loc[2, "MasVnrArea"])
 
-        self.assertTrue(removed_source_columns.isdisjoint(X.columns))
+    def test_prepare_training_data_raises_on_missing_columns(self) -> None:
+        data = pd.DataFrame({"SalePrice": [100000], "OverallQual": [5]})
 
-    def test_prepare_training_data_uses_notebook_cleaning(self) -> None:
+        with self.assertRaises(ValueError) as ctx:
+            prepare_training_data(data)
+
+        self.assertIn("Missing expected columns", str(ctx.exception))
+
+    def test_prepare_prediction_data_applies_same_imputations(self) -> None:
+        data = self.make_training_data().drop(columns=["SalePrice"])
+
+        X = prepare_prediction_data(data)
+
+        self.assertEqual(list(BASE_NUMERIC), list(X.columns))
+        self.assertFalse(X.isnull().any().any())
+
+    def test_impute_lot_frontage_fallback_to_global_median(self) -> None:
         data = pd.DataFrame(
             {
-                "Id": [1, 2],
-                "LotFrontage": [65, None],
-                "LotArea": [5000, 6200],
-                "OverallQual": [5, 6],
-                "YearBuilt": [1990, 2000],
-                "YearRemodAdd": [1995, 2005],
-                "YrSold": [2020, 2020],
-                "TotalBsmtSF": [800, 900],
-                "1stFlrSF": [900, 950],
-                "2ndFlrSF": [0, 500],
-                "FullBath": [1, 2],
-                "HalfBath": [0, 1],
-                "BsmtFullBath": [0, 1],
-                "BsmtHalfBath": [0, 0],
-                "OpenPorchSF": [10, 20],
-                "EnclosedPorch": [0, 5],
-                "3SsnPorch": [0, 0],
-                "ScreenPorch": [0, 10],
-                "GarageYrBlt": [None, 2002],
-                "MasVnrArea": [0, None],
-                "MSZoning": ["RL", "RM"],
-                "Alley": [None, "Grvl"],
-                "LandContour": ["Lvl", "Bnk"],
-                "LotConfig": ["Inside", "Corner"],
-                "Neighborhood": ["A", "B"],
-                "Condition1": ["Norm", "Feedr"],
-                "BldgType": ["1Fam", "Duplex"],
-                "HouseStyle": ["1Story", "2Story"],
-                "RoofStyle": ["Gable", "Hip"],
-                "Exterior1st": ["VinylSd", "MetalSd"],
-                "Exterior2nd": ["VinylSd", "MetalSd"],
-                "MasVnrType": ["None", "BrkFace"],
-                "Foundation": ["PConc", "CBlock"],
-                "Heating": ["GasA", "GasW"],
-                "Electrical": ["SBrkr", "FuseA"],
-                "GarageType": ["Attchd", "Detchd"],
-                "SaleType": ["WD", "New"],
-                "SaleCondition": ["Normal", "Partial"],
-                "SalePrice": [120000, 145000],
+                "LotFrontage": [None, None, None],
+                "Neighborhood": ["A", "A", "A"],
             }
         )
 
-        X, y = prepare_training_data(data)
+        result = impute_lot_frontage(data)
 
-        self.assertEqual(1, len(X))
-        self.assertEqual(1, len(y))
-        self.assertNotIn("Id", X.columns)
-        self.assertNotIn("LotFrontage", X.columns)
-        self.assertEqual(0, X.loc[0, "GarageYrBlt"])
+        self.assertTrue(result["LotFrontage"].isnull().any())  # all NaN stays NaN when no median
+
+    def test_impute_mas_vnr_area_fills_na(self) -> None:
+        data = pd.DataFrame({"MasVnrArea": [10.0, None, 20.0]})
+
+        result = impute_mas_vnr_area(data)
+
+        self.assertEqual(10.0, result.loc[0, "MasVnrArea"])
+        self.assertEqual(0.0, result.loc[1, "MasVnrArea"])
+        self.assertEqual(20.0, result.loc[2, "MasVnrArea"])
 
     def test_configure_logging_sets_readable_format(self) -> None:
         main.configure_logging(verbose=False)
@@ -203,21 +155,22 @@ class PipelineTests(unittest.TestCase):
 
             main.record_metrics(
                 history_path=history_path,
-                metrics={"mae": 10.0, "rmse": 20.0, "r2": 0.9},
+                metrics={"cv_rmse_log": 0.15, "mae": 15000.0, "rmse": 22000.0, "r2": 0.85},
                 train_path=Path("data/raw/train.csv"),
                 validation_path=Path("reports/validation_predictions.csv"),
                 model_path=Path("models/house_price_model.joblib"),
                 submission_path=None,
                 training_rows=1452,
-                feature_count=36,
+                feature_count=23,
             )
 
             history = pd.read_csv(history_path)
 
         self.assertEqual(1, len(history))
-        self.assertEqual("Ridge(alpha=10.0)", history.loc[0, "model"])
-        self.assertEqual("group 2 pruned + Neighborhood + sale context + Ridge", history.loc[0, "features"])
-        self.assertEqual(0.9, history.loc[0, "r2"])
+        self.assertEqual("Ridge(alpha=10.0) with StandardScaler, log-target", history.loc[0, "model"])
+        self.assertEqual("v2-numeric (23 base numeric columns)", history.loc[0, "features"])
+        self.assertEqual(0.15, history.loc[0, "cv_rmse_log"])
+        self.assertEqual(0.85, history.loc[0, "r2"])
 
 
 if __name__ == "__main__":

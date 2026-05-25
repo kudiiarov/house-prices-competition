@@ -27,8 +27,8 @@ DEFAULT_SUBMISSION_PATH = PROJECT_ROOT / "reports" / "submission.csv"
 DEFAULT_HISTORY_PATH = PROJECT_ROOT / "reports" / "metrics_history.csv"
 LOGGER_NAME = "housing_prices"
 LOGGER = logging.getLogger(LOGGER_NAME)
-MODEL_NAME = "Ridge(alpha=10.0)"
-FEATURE_SET = "group 2 pruned + Neighborhood + sale context + Ridge"
+MODEL_NAME = "Ridge(alpha=10.0) with StandardScaler, log-target"
+FEATURE_SET = "v2-numeric (23 base numeric columns)"
 
 
 def configure_logging(verbose: bool = False) -> None:
@@ -99,6 +99,7 @@ def record_metrics(
         "target": TARGET,
         "training_rows": training_rows,
         "feature_count": feature_count,
+        "cv_rmse_log": metrics.get("cv_rmse_log"),
         "mae": metrics["mae"],
         "rmse": metrics["rmse"],
         "r2": metrics["r2"],
