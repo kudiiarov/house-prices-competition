@@ -28,7 +28,7 @@ DEFAULT_HISTORY_PATH = PROJECT_ROOT / "reports" / "metrics_history.csv"
 LOGGER_NAME = "housing_prices"
 LOGGER = logging.getLogger(LOGGER_NAME)
 MODEL_NAME = "Ridge(alpha=10.0)"
-FEATURE_SET = "group 2 pruned + Neighborhood + Ridge"
+FEATURE_SET = "group 2 pruned + Neighborhood + sale context + Ridge"
 
 
 def configure_logging(verbose: bool = False) -> None:
