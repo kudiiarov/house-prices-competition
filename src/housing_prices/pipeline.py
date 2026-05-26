@@ -19,6 +19,10 @@ ID_COLUMN = "Id"
 RANDOM_STATE = 42
 LOGGER = logging.getLogger("housing_prices")
 
+# Outlier IDs to exclude — distressed/unfinished mansion sales in cheap neighborhoods
+# that don't reflect market prices (data errors or non-market transactions)
+EXCLUDED_IDS = [1299, 524]
+
 # Stage 1: base numeric columns (23)
 BASE_NUMERIC = [
     "OverallQual", "OverallCond",
@@ -385,6 +389,11 @@ def prepare_training_data(data: pd.DataFrame) -> tuple[pd.DataFrame, pd.Series]:
     """
     global _FEATURE_COLUMNS
     data = data.copy()
+    if ID_COLUMN in data.columns:
+        excluded = data[data[ID_COLUMN].isin(EXCLUDED_IDS)]
+        if not excluded.empty:
+            LOGGER.debug("Excluding outlier IDs: %s", excluded[ID_COLUMN].tolist())
+        data = data[~data[ID_COLUMN].isin(EXCLUDED_IDS)]
     data = impute_lot_frontage(data)
     data = impute_mas_vnr_area(data)
     data = fill_categorical_na(data)
