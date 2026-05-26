@@ -170,6 +170,19 @@ def fill_categorical_na(data: pd.DataFrame) -> pd.DataFrame:
         mode_val = data["Electrical"].mode()
         if len(mode_val) > 0:
             data["Electrical"] = data["Electrical"].fillna(mode_val[0])
+    if "KitchenQual" in data.columns:
+        data["KitchenQual"] = data["KitchenQual"].fillna("TA")
+    if "Functional" in data.columns:
+        data["Functional"] = data["Functional"].fillna("Typ")
+    return data
+
+
+def impute_numeric_na(data: pd.DataFrame) -> pd.DataFrame:
+    """Fill missing numeric values that appear in test data."""
+    data = data.copy()
+    for col in ["TotalBsmtSF", "GarageArea", "BsmtFullBath", "BsmtHalfBath", "BsmtFinSF1", "BsmtFinSF2"]:
+        if col in data.columns:
+            data[col] = data[col].fillna(0)
     return data
 
 
@@ -229,7 +242,7 @@ def add_engineered_features(data: pd.DataFrame) -> pd.DataFrame:
     data["OutdoorSF"] = sum(data[col] for col in porch_cols if col in data.columns)
 
     # 3.2 Age & Timing
-    data["HouseAge"] = data["YrSold"] - data["YearBuilt"]
+    data["HouseAge"] = (data["YrSold"] - data["YearBuilt"]).clip(lower=0)
     data["RemodAge"] = data["YrSold"] - data["YearRemodAdd"]
     data["IsNew"] = (data["YearBuilt"] == data["YrSold"]).astype(int)
     data["IsRemod"] = (data["YearRemodAdd"] != data["YearBuilt"]).astype(int)
@@ -397,6 +410,7 @@ def prepare_training_data(data: pd.DataFrame) -> tuple[pd.DataFrame, pd.Series]:
     data = impute_lot_frontage(data)
     data = impute_mas_vnr_area(data)
     data = fill_categorical_na(data)
+    data = impute_numeric_na(data)
     data = encode_ordinal(data)
     data = add_engineered_features(data)
     data = add_stage_4_features(data)
@@ -419,6 +433,7 @@ def prepare_prediction_data(data: pd.DataFrame) -> pd.DataFrame:
     data = impute_lot_frontage(data)
     data = impute_mas_vnr_area(data)
     data = fill_categorical_na(data)
+    data = impute_numeric_na(data)
     data = encode_ordinal(data)
     data = add_engineered_features(data)
     data = add_stage_4_features(data)
