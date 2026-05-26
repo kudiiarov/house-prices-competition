@@ -27,7 +27,7 @@ DEFAULT_SUBMISSION_PATH = PROJECT_ROOT / "reports" / "submission.csv"
 DEFAULT_HISTORY_PATH = PROJECT_ROOT / "reports" / "metrics_history.csv"
 LOGGER_NAME = "housing_prices"
 LOGGER = logging.getLogger(LOGGER_NAME)
-MODEL_NAME = "Ridge(alpha=10.0) with StandardScaler, log-target, stage-4.1 pruned"
+MODEL_NAME = "Ridge(alpha=300.0) with StandardScaler, log-target, stage-4.1 pruned"
 FEATURE_SET = "v4.1 (stage-4 with 16 collinear features pruned)"
 
 

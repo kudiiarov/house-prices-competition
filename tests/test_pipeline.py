@@ -132,7 +132,7 @@ class PipelineTests(unittest.TestCase):
         model = build_pipeline()
         self.assertIsInstance(model.named_steps["scaler"], StandardScaler)
         self.assertIsInstance(model.named_steps["model"], Ridge)
-        self.assertEqual(10.0, model.named_steps["model"].alpha)
+        self.assertEqual(300.0, model.named_steps["model"].alpha)
 
     def test_prepare_training_data_returns_log_target(self) -> None:
         data = self.make_training_data()
@@ -407,7 +407,7 @@ class PipelineTests(unittest.TestCase):
 
         self.assertEqual(1, len(history))
         self.assertEqual(
-            "Ridge(alpha=10.0) with StandardScaler, log-target, stage-4.1 pruned",
+            "Ridge(alpha=300.0) with StandardScaler, log-target, stage-4.1 pruned",
             history.loc[0, "model"],
         )
         self.assertEqual(

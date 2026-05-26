@@ -437,7 +437,7 @@ def build_pipeline() -> Pipeline:
     return Pipeline(
         steps=[
             ("scaler", StandardScaler()),
-            ("model", Ridge(alpha=10.0)),
+            ("model", Ridge(alpha=300.0)),
         ]
     )
 
